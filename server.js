@@ -41,9 +41,6 @@ const PRICES = {
 
 const settledPayments = new Map();
 
-// ---------------------------------------------------------------------------
-// x402 v2 402 challenge
-// ---------------------------------------------------------------------------
 function buildPaymentRequired(endpoint, amount) {
   const url = `${BASE_URL}/api/kronos/${endpoint}`;
   return {
@@ -187,9 +184,19 @@ function requirePayment(priceKey) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Discovery
-// ---------------------------------------------------------------------------
+// Empty-input schema so x402scan accepts endpoints with no query/body params
+const NO_INPUT = {
+  parameters: [],
+  requestBody: {
+    required: false,
+    content: {
+      "application/json": {
+        schema: { type: "object", properties: {}, additionalProperties: false },
+      },
+    },
+  },
+};
+
 const OPENAPI = {
   openapi: "3.1.0",
   info: {
@@ -206,6 +213,8 @@ const OPENAPI = {
         summary: "Market signals & regime",
         description: "Current directional signals, regime, and freshness across major assets.",
         operationId: "getSignals",
+        parameters: [],
+        requestBody: NO_INPUT.requestBody,
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
@@ -216,7 +225,21 @@ const OPENAPI = {
           price: { mode: "fixed", currency: "USD", amount: "0.05" },
         },
         responses: {
-          "200": { description: "Market context" },
+          "200": {
+            description: "Market context",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    ts: { type: "string" },
+                    regime: { type: "string" },
+                    signals: { type: "object" },
+                  },
+                },
+              },
+            },
+          },
           "402": { description: "Payment Required (x402 v2)" },
         },
       },
@@ -230,6 +253,7 @@ const OPENAPI = {
           {
             name: "symbol",
             in: "query",
+            required: false,
             schema: { type: "string", default: "BTC" },
             description: "Asset symbol (e.g. BTC, ETH)",
           },
@@ -244,7 +268,21 @@ const OPENAPI = {
           price: { mode: "fixed", currency: "USD", amount: "0.05" },
         },
         responses: {
-          "200": { description: "Forecast range" },
+          "200": {
+            description: "Forecast range",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    symbol: { type: "string" },
+                    calibrated_80pct_range: { type: "object" },
+                    point_estimate: { type: "number" },
+                  },
+                },
+              },
+            },
+          },
           "402": { description: "Payment Required (x402 v2)" },
         },
       },
@@ -254,6 +292,8 @@ const OPENAPI = {
         summary: "Pre-decision checks",
         description: "Cooldowns, market state, and data freshness before logging a decision.",
         operationId: "getPreflight",
+        parameters: [],
+        requestBody: NO_INPUT.requestBody,
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
@@ -264,7 +304,20 @@ const OPENAPI = {
           price: { mode: "fixed", currency: "USD", amount: "0.05" },
         },
         responses: {
-          "200": { description: "Preflight status" },
+          "200": {
+            description: "Preflight status",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    ok_to_decide: { type: "boolean" },
+                    market_state: { type: "string" },
+                  },
+                },
+              },
+            },
+          },
           "402": { description: "Payment Required (x402 v2)" },
         },
       },
@@ -278,6 +331,7 @@ const OPENAPI = {
           {
             name: "symbol",
             in: "query",
+            required: false,
             schema: { type: "string", default: "BTC" },
           },
         ],
@@ -291,7 +345,21 @@ const OPENAPI = {
           price: { mode: "fixed", currency: "USD", amount: "0.15" },
         },
         responses: {
-          "200": { description: "Decision record" },
+          "200": {
+            description: "Decision record",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    decision_id: { type: "string" },
+                    suggested_action: { type: "string" },
+                    confidence: { type: "number" },
+                  },
+                },
+              },
+            },
+          },
           "402": { description: "Payment Required (x402 v2)" },
         },
       },
@@ -302,8 +370,18 @@ const OPENAPI = {
         description: "Verify outcome of a decision_id against later prices.",
         operationId: "getAudit",
         parameters: [
-          { name: "decision_id", in: "query", schema: { type: "string" } },
-          { name: "window", in: "query", schema: { type: "string", default: "1h" } },
+          {
+            name: "decision_id",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+          },
+          {
+            name: "window",
+            in: "query",
+            required: false,
+            schema: { type: "string", default: "1h" },
+          },
         ],
         "x-payment-info": {
           protocols: ["x402"],
@@ -315,7 +393,20 @@ const OPENAPI = {
           price: { mode: "fixed", currency: "USD", amount: "0.07" },
         },
         responses: {
-          "200": { description: "Audit result" },
+          "200": {
+            description: "Audit result",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    decision_id: { type: "string" },
+                    outcome: { type: "object" },
+                  },
+                },
+              },
+            },
+          },
           "402": { description: "Payment Required (x402 v2)" },
         },
       },
@@ -325,6 +416,8 @@ const OPENAPI = {
         summary: "Current risk state",
         description: "Risk level, regime, and cooldown context.",
         operationId: "getRisk",
+        parameters: [],
+        requestBody: NO_INPUT.requestBody,
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
@@ -335,7 +428,20 @@ const OPENAPI = {
           price: { mode: "fixed", currency: "USD", amount: "0.02" },
         },
         responses: {
-          "200": { description: "Risk context" },
+          "200": {
+            description: "Risk context",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    risk_level: { type: "string" },
+                    regime: { type: "string" },
+                  },
+                },
+              },
+            },
+          },
           "402": { description: "Payment Required (x402 v2)" },
         },
       },
