@@ -27,6 +27,7 @@ const NETWORK = process.env.NETWORK || "base";
 const SELLER_WALLET = process.env.SELLER_WALLET || "0xC304DB20FA8A623cCDB03a5cc3C5ade4239c1048";
 const FACILITATOR_URL = process.env.FACILITATOR_URL || "https://api.cdp.coinbase.com/platform/v2/x402";
 const ASSET_ADDRESS = process.env.ASSET_ADDRESS || "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const BASE_URL = process.env.BASE_URL || "https://kronosx402.onrender.com";
 
 // Prices in USDC smallest unit (6 decimals). Change freely.
 const PRICES = {
@@ -74,7 +75,6 @@ function getPaymentHeader(req) {
 async function verifyAndSettle(req, amount, endpoint) {
   const paymentHeader = getPaymentHeader(req);
 
-  // ----- MOCK (local testing only) -----
   if (MODE === "mock") {
     if (!paymentHeader || paymentHeader.length < 5) {
       return { ok: false, reason: "missing payment header" };
@@ -84,7 +84,6 @@ async function verifyAndSettle(req, amount, endpoint) {
     return { ok: true, settlementId: id, mock: true };
   }
 
-  // ----- LIVE path -----
   if (!paymentHeader) {
     return { ok: false, reason: "missing payment header" };
   }
@@ -98,7 +97,6 @@ async function verifyAndSettle(req, amount, endpoint) {
   };
 
   try {
-    // 1. Verify with facilitator
     const verifyRes = await fetch(`${FACILITATOR_URL}/verify`, {
       method: "POST",
       headers: {
@@ -118,7 +116,6 @@ async function verifyAndSettle(req, amount, endpoint) {
       return { ok: false, reason: "verification failed", detail: verifyData };
     }
 
-    // 2. Settle → USDC moves to YOUR wallet
     const settleRes = await fetch(`${FACILITATOR_URL}/settle`, {
       method: "POST",
       headers: {
@@ -167,10 +164,190 @@ function requirePayment(priceKey) {
       return next();
     }
 
-    // Not paid → 402
     return res.status(402).json(paymentRequirements(priceKey, amount));
   };
 }
+
+// ---------------------------------------------------------------------------
+// Discovery documents (required by x402scan / Bazaar / agents)
+// ---------------------------------------------------------------------------
+const OPENAPI = {
+  openapi: "3.1.0",
+  info: {
+    title: "Kronosx402",
+    version: "1.0.0",
+    description:
+      "Kronos-style market intelligence for AI agents. Pay-per-call USDC on Base via x402. Signals, calibrated forecasts, decisions, audits, and risk context. No API keys.",
+  },
+  servers: [{ url: BASE_URL }],
+  paths: {
+    "/api/kronos/signals": {
+      get: {
+        summary: "Market signals & regime",
+        description: "Current directional signals, regime, and freshness across major assets.",
+        operationId: "getSignals",
+        "x-payment-info": {
+          protocols: ["x402"],
+          scheme: "exact",
+          network: "base",
+          asset: ASSET_ADDRESS,
+          payTo: SELLER_WALLET,
+          maxAmountRequired: PRICES.signals,
+          priceUsd: 0.05,
+        },
+        responses: {
+          "200": { description: "Market context" },
+          "402": { description: "Payment Required" },
+        },
+      },
+    },
+    "/api/kronos/forecast": {
+      get: {
+        summary: "Calibrated 80% price range",
+        description: "Conformal-style 80% forecast range for a symbol.",
+        operationId: "getForecast",
+        parameters: [
+          {
+            name: "symbol",
+            in: "query",
+            schema: { type: "string", default: "BTC" },
+            description: "Asset symbol (e.g. BTC, ETH)",
+          },
+        ],
+        "x-payment-info": {
+          protocols: ["x402"],
+          scheme: "exact",
+          network: "base",
+          asset: ASSET_ADDRESS,
+          payTo: SELLER_WALLET,
+          maxAmountRequired: PRICES.forecast,
+          priceUsd: 0.05,
+        },
+        responses: {
+          "200": { description: "Forecast range" },
+          "402": { description: "Payment Required" },
+        },
+      },
+    },
+    "/api/kronos/preflight": {
+      get: {
+        summary: "Pre-decision checks",
+        description: "Cooldowns, market state, and data freshness before logging a decision.",
+        operationId: "getPreflight",
+        "x-payment-info": {
+          protocols: ["x402"],
+          scheme: "exact",
+          network: "base",
+          asset: ASSET_ADDRESS,
+          payTo: SELLER_WALLET,
+          maxAmountRequired: PRICES.preflight,
+          priceUsd: 0.05,
+        },
+        responses: {
+          "200": { description: "Preflight status" },
+          "402": { description: "Payment Required" },
+        },
+      },
+    },
+    "/api/kronos/decision": {
+      get: {
+        summary: "Journal a probabilistic decision",
+        description: "Returns a decision_id for later audit. Suggested action + confidence.",
+        operationId: "getDecision",
+        parameters: [
+          {
+            name: "symbol",
+            in: "query",
+            schema: { type: "string", default: "BTC" },
+          },
+        ],
+        "x-payment-info": {
+          protocols: ["x402"],
+          scheme: "exact",
+          network: "base",
+          asset: ASSET_ADDRESS,
+          payTo: SELLER_WALLET,
+          maxAmountRequired: PRICES.decision,
+          priceUsd: 0.15,
+        },
+        responses: {
+          "200": { description: "Decision record" },
+          "402": { description: "Payment Required" },
+        },
+      },
+    },
+    "/api/kronos/audit": {
+      get: {
+        summary: "Audit a prior decision",
+        description: "Verify outcome of a decision_id against later prices.",
+        operationId: "getAudit",
+        parameters: [
+          { name: "decision_id", in: "query", schema: { type: "string" } },
+          { name: "window", in: "query", schema: { type: "string", default: "1h" } },
+        ],
+        "x-payment-info": {
+          protocols: ["x402"],
+          scheme: "exact",
+          network: "base",
+          asset: ASSET_ADDRESS,
+          payTo: SELLER_WALLET,
+          maxAmountRequired: PRICES.audit,
+          priceUsd: 0.07,
+        },
+        responses: {
+          "200": { description: "Audit result" },
+          "402": { description: "Payment Required" },
+        },
+      },
+    },
+    "/api/kronos/risk": {
+      get: {
+        summary: "Current risk state",
+        description: "Risk level, regime, and cooldown context.",
+        operationId: "getRisk",
+        "x-payment-info": {
+          protocols: ["x402"],
+          scheme: "exact",
+          network: "base",
+          asset: ASSET_ADDRESS,
+          payTo: SELLER_WALLET,
+          maxAmountRequired: PRICES.risk,
+          priceUsd: 0.02,
+        },
+        responses: {
+          "200": { description: "Risk context" },
+          "402": { description: "Payment Required" },
+        },
+      },
+    },
+  },
+};
+
+const WELL_KNOWN_X402 = {
+  version: 1,
+  resources: [
+    `${BASE_URL}/api/kronos/signals`,
+    `${BASE_URL}/api/kronos/forecast`,
+    `${BASE_URL}/api/kronos/preflight`,
+    `${BASE_URL}/api/kronos/decision`,
+    `${BASE_URL}/api/kronos/audit`,
+    `${BASE_URL}/api/kronos/risk`,
+  ],
+  name: "Kronosx402",
+  description:
+    "Market intelligence for AI agents – signals, forecasts, decisions, audits. USDC on Base via x402.",
+  seller: SELLER_WALLET,
+  network: "base",
+  asset: ASSET_ADDRESS,
+};
+
+app.get("/openapi.json", (req, res) => {
+  res.type("application/json").json(OPENAPI);
+});
+
+app.get("/.well-known/x402", (req, res) => {
+  res.type("application/json").json(WELL_KNOWN_X402);
+});
 
 // ---------------------------------------------------------------------------
 // Free endpoints
@@ -201,7 +378,13 @@ app.get("/", (req, res) => {
       "GET /api/kronos/risk",
       "GET /earnings",
       "GET /health",
+      "GET /openapi.json",
+      "GET /.well-known/x402",
     ],
+    discovery: {
+      openapi: `${BASE_URL}/openapi.json`,
+      wellKnown: `${BASE_URL}/.well-known/x402`,
+    },
   });
 });
 
@@ -217,7 +400,7 @@ app.get("/health", (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Paid endpoints – this is where the money is made
+// Paid endpoints
 // ---------------------------------------------------------------------------
 app.get("/api/kronos/signals", requirePayment("signals"), (req, res) => {
   res.json({
@@ -344,6 +527,6 @@ app.listen(PORT, () => {
   console.log(`   Facilitator   : ${FACILITATOR_URL}`);
   console.log(`   Asset         : USDC (${ASSET_ADDRESS})`);
   console.log(`\n💰 Money goes to: ${SELLER_WALLET}`);
-  console.log(`\n⚠️  For real earnings this server must be PUBLICLY reachable.`);
-  console.log(`   Deploy to Render / Railway / Fly / VPS, then share the URL.\n`);
+  console.log(`   Discovery     : ${BASE_URL}/openapi.json`);
+  console.log(`                 : ${BASE_URL}/.well-known/x402\n`);
 });
