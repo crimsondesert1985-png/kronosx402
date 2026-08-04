@@ -1,10 +1,10 @@
 /**
  * Kronosx402 – LIVE market intelligence API that earns USDC
  * ---------------------------------------------------------
- * Agents pay per call via x402. Money settles to your wallet on Base.
+ * Agents pay per call via x402 v2. Money settles to your wallet on Base.
  *
  * Wallet: 0xC304DB20FA8A623cCDB03a5cc3C5ade4239c1048
- * Network: Base mainnet | Asset: native USDC
+ * Network: Base mainnet (eip155:8453) | Asset: native USDC
  */
 
 import express from "express";
@@ -16,57 +16,68 @@ dotenv.config();
 
 const app = express();
 app.set("trust proxy", true);
-app.use(cors());
+app.use(cors({
+  exposedHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "payment-required", "payment-response"],
+}));
 app.use(express.json());
 
-// ---------------------------------------------------------------------------
-// LIVE config – payments go to your wallet
-// ---------------------------------------------------------------------------
 const PORT = process.env.PORT || 4020;
 const MODE = (process.env.MODE || "live").toLowerCase();
 const NETWORK = process.env.NETWORK || "base";
-const NETWORK_CAIP2 = "eip155:8453"; // Base mainnet – required by many scanners
+const NETWORK_CAIP2 = "eip155:8453";
 const SELLER_WALLET = process.env.SELLER_WALLET || "0xC304DB20FA8A623cCDB03a5cc3C5ade4239c1048";
 const FACILITATOR_URL = process.env.FACILITATOR_URL || "https://api.cdp.coinbase.com/platform/v2/x402";
 const ASSET_ADDRESS = process.env.ASSET_ADDRESS || "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BASE_URL = process.env.BASE_URL || "https://kronosx402.onrender.com";
 
 const PRICES = {
-  signals:   "50000",   // $0.05
-  forecast:  "50000",   // $0.05
-  preflight: "50000",   // $0.05
-  decision:  "150000",  // $0.15
-  audit:     "70000",   // $0.07
-  risk:      "20000",   // $0.02
+  signals:   "50000",
+  forecast:  "50000",
+  preflight: "50000",
+  decision:  "150000",
+  audit:     "70000",
+  risk:      "20000",
 };
 
 const settledPayments = new Map();
 
 // ---------------------------------------------------------------------------
-// 402 challenge – format that x402scan / agents parse reliably
+// x402 v2 402 challenge
 // ---------------------------------------------------------------------------
-function paymentRequirements(endpoint, amount) {
-  const resource = `${BASE_URL}/api/kronos/${endpoint}`;
-  const requirement = {
-    scheme: "exact",
-    network: NETWORK_CAIP2,
-    maxAmountRequired: amount,
-    amount: amount,
-    resource,
-    description: `Kronosx402 ${endpoint}`,
-    mimeType: "application/json",
-    payTo: SELLER_WALLET,
-    maxTimeoutSeconds: 300,
-    asset: ASSET_ADDRESS,
-  };
-
-  // Body format with both legacy paymentRequirements and accepts[] (scanners want accepts)
+function buildPaymentRequired(endpoint, amount) {
+  const url = `${BASE_URL}/api/kronos/${endpoint}`;
   return {
-    x402Version: 1,
-    error: "Payment Required",
-    paymentRequirements: requirement,
-    accepts: [requirement],
+    x402Version: 2,
+    error: "PAYMENT-SIGNATURE header is required",
+    resource: {
+      url,
+      description: `Kronosx402 ${endpoint} – market intelligence`,
+      mimeType: "application/json",
+      serviceName: "Kronosx402",
+    },
+    accepts: [
+      {
+        scheme: "exact",
+        network: NETWORK_CAIP2,
+        amount: String(amount),
+        asset: ASSET_ADDRESS,
+        payTo: SELLER_WALLET,
+        maxTimeoutSeconds: 300,
+        extra: {
+          name: "USDC",
+          version: "2",
+        },
+      },
+    ],
   };
+}
+
+function send402(res, endpoint, amount) {
+  const body = buildPaymentRequired(endpoint, amount);
+  const b64 = Buffer.from(JSON.stringify(body)).toString("base64");
+  res.set("PAYMENT-REQUIRED", b64);
+  res.set("Cache-Control", "no-store");
+  return res.status(402).json({});
 }
 
 function getPaymentHeader(req) {
@@ -97,10 +108,11 @@ async function verifyAndSettle(req, amount, endpoint) {
 
   const requirements = {
     scheme: "exact",
-    network: NETWORK,
+    network: NETWORK_CAIP2,
     payTo: SELLER_WALLET,
     asset: ASSET_ADDRESS,
-    maxAmountRequired: amount,
+    amount: String(amount),
+    maxAmountRequired: String(amount),
   };
 
   try {
@@ -108,10 +120,10 @@ async function verifyAndSettle(req, amount, endpoint) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X402-Version": "1",
+        "X402-Version": "2",
       },
       body: JSON.stringify({
-        x402Version: 1,
+        x402Version: 2,
         paymentHeader,
         paymentRequirements: requirements,
       }),
@@ -127,10 +139,10 @@ async function verifyAndSettle(req, amount, endpoint) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X402-Version": "1",
+        "X402-Version": "2",
       },
       body: JSON.stringify({
-        x402Version: 1,
+        x402Version: 2,
         paymentHeader,
         paymentRequirements: requirements,
       }),
@@ -147,7 +159,7 @@ async function verifyAndSettle(req, amount, endpoint) {
       amount,
       ts: Date.now(),
       endpoint,
-      network: NETWORK,
+      network: NETWORK_CAIP2,
       tx: settleData,
       payer: settleData.payer || null,
     });
@@ -171,12 +183,12 @@ function requirePayment(priceKey) {
       return next();
     }
 
-    return res.status(402).json(paymentRequirements(priceKey, amount));
+    return send402(res, priceKey, amount);
   };
 }
 
 // ---------------------------------------------------------------------------
-// Discovery documents
+// Discovery
 // ---------------------------------------------------------------------------
 const OPENAPI = {
   openapi: "3.1.0",
@@ -184,7 +196,7 @@ const OPENAPI = {
     title: "Kronosx402",
     version: "1.0.0",
     description:
-      "Kronos-style market intelligence for AI agents. Pay-per-call USDC on Base via x402. Signals, calibrated forecasts, decisions, audits, and risk context. No API keys.",
+      "Kronos-style market intelligence for AI agents. Pay-per-call USDC on Base via x402 v2. Signals, calibrated forecasts, decisions, audits, and risk context. No API keys.",
     contact: { email: "support@kronosx402.example" },
   },
   servers: [{ url: BASE_URL }],
@@ -205,7 +217,7 @@ const OPENAPI = {
         },
         responses: {
           "200": { description: "Market context" },
-          "402": { description: "Payment Required" },
+          "402": { description: "Payment Required (x402 v2)" },
         },
       },
     },
@@ -233,7 +245,7 @@ const OPENAPI = {
         },
         responses: {
           "200": { description: "Forecast range" },
-          "402": { description: "Payment Required" },
+          "402": { description: "Payment Required (x402 v2)" },
         },
       },
     },
@@ -253,7 +265,7 @@ const OPENAPI = {
         },
         responses: {
           "200": { description: "Preflight status" },
-          "402": { description: "Payment Required" },
+          "402": { description: "Payment Required (x402 v2)" },
         },
       },
     },
@@ -280,7 +292,7 @@ const OPENAPI = {
         },
         responses: {
           "200": { description: "Decision record" },
-          "402": { description: "Payment Required" },
+          "402": { description: "Payment Required (x402 v2)" },
         },
       },
     },
@@ -304,7 +316,7 @@ const OPENAPI = {
         },
         responses: {
           "200": { description: "Audit result" },
-          "402": { description: "Payment Required" },
+          "402": { description: "Payment Required (x402 v2)" },
         },
       },
     },
@@ -324,7 +336,7 @@ const OPENAPI = {
         },
         responses: {
           "200": { description: "Risk context" },
-          "402": { description: "Payment Required" },
+          "402": { description: "Payment Required (x402 v2)" },
         },
       },
     },
@@ -332,7 +344,7 @@ const OPENAPI = {
 };
 
 const WELL_KNOWN_X402 = {
-  version: 1,
+  version: 2,
   resources: [
     `${BASE_URL}/api/kronos/signals`,
     `${BASE_URL}/api/kronos/forecast`,
@@ -343,7 +355,7 @@ const WELL_KNOWN_X402 = {
   ],
   name: "Kronosx402",
   description:
-    "Market intelligence for AI agents – signals, forecasts, decisions, audits. USDC on Base via x402.",
+    "Market intelligence for AI agents – signals, forecasts, decisions, audits. USDC on Base via x402 v2.",
   seller: SELLER_WALLET,
   network: NETWORK_CAIP2,
   asset: ASSET_ADDRESS,
@@ -357,16 +369,14 @@ app.get("/.well-known/x402", (req, res) => {
   res.type("application/json").json(WELL_KNOWN_X402);
 });
 
-// ---------------------------------------------------------------------------
-// Free endpoints
-// ---------------------------------------------------------------------------
 app.get("/", (req, res) => {
   res.json({
     name: "Kronosx402",
     status: "LIVE – earning mode",
+    protocol: "x402 v2",
     description: "Market intelligence API. Agents pay USDC per call. You receive the money.",
     mode: MODE,
-    network: NETWORK,
+    network: NETWORK_CAIP2,
     sellerWallet: SELLER_WALLET,
     asset: "USDC on Base",
     prices: {
@@ -389,10 +399,6 @@ app.get("/", (req, res) => {
       "GET /openapi.json",
       "GET /.well-known/x402",
     ],
-    discovery: {
-      openapi: `${BASE_URL}/openapi.json`,
-      wellKnown: `${BASE_URL}/.well-known/x402`,
-    },
   });
 });
 
@@ -400,16 +406,14 @@ app.get("/health", (req, res) => {
   res.json({
     status: "ok",
     mode: MODE,
-    network: NETWORK,
+    protocol: "x402-v2",
+    network: NETWORK_CAIP2,
     seller: SELLER_WALLET,
     live: MODE === "live",
     timestamp: new Date().toISOString(),
   });
 });
 
-// ---------------------------------------------------------------------------
-// Paid endpoints
-// ---------------------------------------------------------------------------
 app.get("/api/kronos/signals", requirePayment("signals"), (req, res) => {
   res.json({
     ts: new Date().toISOString(),
@@ -502,9 +506,6 @@ app.get("/api/kronos/risk", requirePayment("risk"), (req, res) => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Earnings view
-// ---------------------------------------------------------------------------
 app.get("/earnings", (req, res) => {
   const list = Array.from(settledPayments.entries()).map(([id, data]) => ({
     id,
@@ -515,7 +516,7 @@ app.get("/earnings", (req, res) => {
   res.json({
     mode: MODE,
     sellerWallet: SELLER_WALLET,
-    network: NETWORK,
+    network: NETWORK_CAIP2,
     totalSettlements: list.length,
     totalUsd: (total / 1e6).toFixed(4),
     settlements: list.slice(-100).reverse(),
@@ -526,15 +527,10 @@ app.get("/earnings", (req, res) => {
   });
 });
 
-// ---------------------------------------------------------------------------
 app.listen(PORT, () => {
-  console.log(`\n🚀 Kronosx402 LIVE on port ${PORT}`);
-  console.log(`   Mode          : ${MODE}`);
-  console.log(`   Network       : ${NETWORK} (${NETWORK_CAIP2})`);
+  console.log(`\n🚀 Kronosx402 LIVE (x402 v2) on port ${PORT}`);
+  console.log(`   Network       : ${NETWORK_CAIP2}`);
   console.log(`   Seller wallet : ${SELLER_WALLET}`);
   console.log(`   Facilitator   : ${FACILITATOR_URL}`);
-  console.log(`   Asset         : USDC (${ASSET_ADDRESS})`);
-  console.log(`\n💰 Money goes to: ${SELLER_WALLET}`);
-  console.log(`   Discovery     : ${BASE_URL}/openapi.json`);
-  console.log(`                 : ${BASE_URL}/.well-known/x402\n`);
+  console.log(`\n💰 Money goes to: ${SELLER_WALLET}\n`);
 });
