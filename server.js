@@ -15,6 +15,7 @@ import { v4 as uuidv4 } from "uuid";
 dotenv.config();
 
 const app = express();
+app.set("trust proxy", true);
 app.use(cors());
 app.use(express.json());
 
@@ -24,12 +25,12 @@ app.use(express.json());
 const PORT = process.env.PORT || 4020;
 const MODE = (process.env.MODE || "live").toLowerCase();
 const NETWORK = process.env.NETWORK || "base";
+const NETWORK_CAIP2 = "eip155:8453"; // Base mainnet – required by many scanners
 const SELLER_WALLET = process.env.SELLER_WALLET || "0xC304DB20FA8A623cCDB03a5cc3C5ade4239c1048";
 const FACILITATOR_URL = process.env.FACILITATOR_URL || "https://api.cdp.coinbase.com/platform/v2/x402";
 const ASSET_ADDRESS = process.env.ASSET_ADDRESS || "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BASE_URL = process.env.BASE_URL || "https://kronosx402.onrender.com";
 
-// Prices in USDC smallest unit (6 decimals). Change freely.
 const PRICES = {
   signals:   "50000",   // $0.05
   forecast:  "50000",   // $0.05
@@ -42,23 +43,29 @@ const PRICES = {
 const settledPayments = new Map();
 
 // ---------------------------------------------------------------------------
-// Helpers
+// 402 challenge – format that x402scan / agents parse reliably
 // ---------------------------------------------------------------------------
 function paymentRequirements(endpoint, amount) {
+  const resource = `${BASE_URL}/api/kronos/${endpoint}`;
+  const requirement = {
+    scheme: "exact",
+    network: NETWORK_CAIP2,
+    maxAmountRequired: amount,
+    amount: amount,
+    resource,
+    description: `Kronosx402 ${endpoint}`,
+    mimeType: "application/json",
+    payTo: SELLER_WALLET,
+    maxTimeoutSeconds: 300,
+    asset: ASSET_ADDRESS,
+  };
+
+  // Body format with both legacy paymentRequirements and accepts[] (scanners want accepts)
   return {
-    error: "Payment Required",
     x402Version: 1,
-    paymentRequirements: {
-      scheme: "exact",
-      network: NETWORK === "base" ? "base" : NETWORK,
-      payTo: SELLER_WALLET,
-      asset: ASSET_ADDRESS,
-      maxAmountRequired: amount,
-      maxTimeoutSeconds: 300,
-      description: `Kronosx402 ${endpoint} – market intelligence`,
-      mimeType: "application/json",
-      resource: `/api/kronos/${endpoint}`,
-    },
+    error: "Payment Required",
+    paymentRequirements: requirement,
+    accepts: [requirement],
   };
 }
 
@@ -169,7 +176,7 @@ function requirePayment(priceKey) {
 }
 
 // ---------------------------------------------------------------------------
-// Discovery documents (required by x402scan / Bazaar / agents)
+// Discovery documents
 // ---------------------------------------------------------------------------
 const OPENAPI = {
   openapi: "3.1.0",
@@ -178,6 +185,7 @@ const OPENAPI = {
     version: "1.0.0",
     description:
       "Kronos-style market intelligence for AI agents. Pay-per-call USDC on Base via x402. Signals, calibrated forecasts, decisions, audits, and risk context. No API keys.",
+    contact: { email: "support@kronosx402.example" },
   },
   servers: [{ url: BASE_URL }],
   paths: {
@@ -189,11 +197,11 @@ const OPENAPI = {
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
-          network: "base",
+          network: NETWORK_CAIP2,
           asset: ASSET_ADDRESS,
           payTo: SELLER_WALLET,
           maxAmountRequired: PRICES.signals,
-          priceUsd: 0.05,
+          price: { mode: "fixed", currency: "USD", amount: "0.05" },
         },
         responses: {
           "200": { description: "Market context" },
@@ -217,11 +225,11 @@ const OPENAPI = {
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
-          network: "base",
+          network: NETWORK_CAIP2,
           asset: ASSET_ADDRESS,
           payTo: SELLER_WALLET,
           maxAmountRequired: PRICES.forecast,
-          priceUsd: 0.05,
+          price: { mode: "fixed", currency: "USD", amount: "0.05" },
         },
         responses: {
           "200": { description: "Forecast range" },
@@ -237,11 +245,11 @@ const OPENAPI = {
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
-          network: "base",
+          network: NETWORK_CAIP2,
           asset: ASSET_ADDRESS,
           payTo: SELLER_WALLET,
           maxAmountRequired: PRICES.preflight,
-          priceUsd: 0.05,
+          price: { mode: "fixed", currency: "USD", amount: "0.05" },
         },
         responses: {
           "200": { description: "Preflight status" },
@@ -264,11 +272,11 @@ const OPENAPI = {
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
-          network: "base",
+          network: NETWORK_CAIP2,
           asset: ASSET_ADDRESS,
           payTo: SELLER_WALLET,
           maxAmountRequired: PRICES.decision,
-          priceUsd: 0.15,
+          price: { mode: "fixed", currency: "USD", amount: "0.15" },
         },
         responses: {
           "200": { description: "Decision record" },
@@ -288,11 +296,11 @@ const OPENAPI = {
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
-          network: "base",
+          network: NETWORK_CAIP2,
           asset: ASSET_ADDRESS,
           payTo: SELLER_WALLET,
           maxAmountRequired: PRICES.audit,
-          priceUsd: 0.07,
+          price: { mode: "fixed", currency: "USD", amount: "0.07" },
         },
         responses: {
           "200": { description: "Audit result" },
@@ -308,11 +316,11 @@ const OPENAPI = {
         "x-payment-info": {
           protocols: ["x402"],
           scheme: "exact",
-          network: "base",
+          network: NETWORK_CAIP2,
           asset: ASSET_ADDRESS,
           payTo: SELLER_WALLET,
           maxAmountRequired: PRICES.risk,
-          priceUsd: 0.02,
+          price: { mode: "fixed", currency: "USD", amount: "0.02" },
         },
         responses: {
           "200": { description: "Risk context" },
@@ -337,7 +345,7 @@ const WELL_KNOWN_X402 = {
   description:
     "Market intelligence for AI agents – signals, forecasts, decisions, audits. USDC on Base via x402.",
   seller: SELLER_WALLET,
-  network: "base",
+  network: NETWORK_CAIP2,
   asset: ASSET_ADDRESS,
 };
 
@@ -522,7 +530,7 @@ app.get("/earnings", (req, res) => {
 app.listen(PORT, () => {
   console.log(`\n🚀 Kronosx402 LIVE on port ${PORT}`);
   console.log(`   Mode          : ${MODE}`);
-  console.log(`   Network       : ${NETWORK}`);
+  console.log(`   Network       : ${NETWORK} (${NETWORK_CAIP2})`);
   console.log(`   Seller wallet : ${SELLER_WALLET}`);
   console.log(`   Facilitator   : ${FACILITATOR_URL}`);
   console.log(`   Asset         : USDC (${ASSET_ADDRESS})`);
