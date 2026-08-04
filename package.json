@@ -1,0 +1,20 @@
+{
+  "name": "kronosx402-model",
+  "version": "1.0.0",
+  "description": "Kronos-style market intelligence API monetized with x402 micropayments on Cronos / Base. Earn USDC per call.",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "keywords": ["x402", "kronos", "cronos", "micropayments", "ai-agents", "usdc"],
+  "author": "Clay Carr",
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "uuid": "^10.0.0"
+  }
+}

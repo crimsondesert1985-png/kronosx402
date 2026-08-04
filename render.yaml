@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: kronosx402
+    runtime: node
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: SELLER_WALLET
+        value: 0xC304DB20FA8A623cCDB03a5cc3C5ade4239c1048
+      - key: MODE
+        value: live
+      - key: NETWORK
+        value: base
+      - key: ASSET_ADDRESS
+        value: 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
+      - key: FACILITATOR_URL
+        value: https://api.cdp.coinbase.com/platform/v2/x402
+      - key: PORT
+        value: 10000
