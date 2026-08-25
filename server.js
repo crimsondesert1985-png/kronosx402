@@ -231,6 +231,7 @@ const OPENAPI = {
               "application/json": {
                 schema: {
                   type: "object",
+                  required: ["ts", "regime", "signals"],
                   properties: {
                     ts: { type: "string" },
                     regime: { type: "string" },

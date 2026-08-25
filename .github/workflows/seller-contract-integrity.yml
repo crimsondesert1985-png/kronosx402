@@ -1,0 +1,24 @@
+# Manual unpaid contract check for GET /api/kronos/signals.
+# Run after the declaration is deployed. The Action never signs or sends payment.
+name: seller-contract-integrity
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Audit the live seller contract
+        uses: epistemedeus/agent-payment-integrity@ef519956505b195454aa670230b0936258b451fb
+        with:
+          origin: https://kronosx402.onrender.com
+          route: /api/kronos/signals
+          method: GET
+          required-paths: ts,regime,signals
+          max-routes: "1"
+          upload-sarif: "false"
